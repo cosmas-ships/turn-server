@@ -133,7 +133,11 @@
 <pre id="log" class="hidden"></pre>
 
 <script>
-const STUN_URL = "stun:127.0.0.1:3478";
+function deriveStunUrl(turnUris) {
+  // STUN runs on the same host:port as the TURN relay
+  const hostPort = turnUris[0].replace(/^turn:/, "").split("?")[0];
+  return "stun:" + hostPort;
+}
 
 let turnCredentials = null;
 let ws = null;
@@ -185,18 +189,16 @@ fetchTurnCredentials().catch((err) => {
 function createPeerConnection() {
   pc = new RTCPeerConnection({
     iceServers: [
-      { urls: STUN_URL },
+      { urls: deriveStunUrl(turnCredentials.uris) },
       {
         urls: turnCredentials.uris,
         username: turnCredentials.username,
         credential: turnCredentials.credential
       }
-    ],
-    // Forces all ICE candidates (and therefore all media) through the TURN
-    // relay so we can confirm in the debug log that relay candidates are
-    // actually used. Remove this line for production so the client can use
-    // direct/srflx candidates when available.
-    iceTransportPolicy: "relay"
+    ]
+    // iceTransportPolicy: "relay" was used during local testing to force all
+    // media through the TURN relay and confirm relay candidates worked. It's
+    // removed here so the client can use direct/srflx candidates when available.
   });
 
   // Data channel kept for debugging/connectivity probing alongside audio/video.

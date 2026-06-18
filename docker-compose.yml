@@ -1,5 +1,8 @@
-services:
+networks:
+  webrtc:
+    driver: bridge
 
+services:
   turn:
     build: ./turn-server
     restart: unless-stopped
@@ -11,29 +14,30 @@ services:
       - TURN_MIN_PORT=49152
       - TURN_MAX_PORT=49200
       - TURN_USERS=${TURN_USERS}
+      - TURN_SECRET=${TURN_SECRET}
       - RUST_LOG=${RUST_LOG:-info}
 
   signalling:
     build: ./signalling-server
     restart: unless-stopped
-    ports:
-      - "${SIGNALLING_PORT:-3001}:3001"
+    networks:
+      - webrtc
+    expose:
+      - "3002"
     environment:
+      - PORT=3002
       - TURN_SECRET=${TURN_SECRET}
       - TURN_REALM=turn.${TURN_DOMAIN}
       - TURN_HOST=${TURN_DOMAIN}
       - TURN_PORT=${TURN_PORT:-3478}
       - RUST_LOG=${RUST_LOG:-info}
 
-  nginx:
-    image: nginx:alpine
+  client:
+    build: ./client
     restart: unless-stopped
+    networks:
+      - webrtc
     ports:
-      - "80:80"
-      - "443:443"
-    volumes:
-      - ./nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
-      - ./client:/usr/share/nginx/html:ro
-      - /etc/letsencrypt:/etc/letsencrypt:ro
+      - "3000:80"
     depends_on:
       - signalling

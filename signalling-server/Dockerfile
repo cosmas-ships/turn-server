@@ -7,10 +7,15 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 WORKDIR /app
 
+# Cache dependencies — only reruns if Cargo.toml or Cargo.lock changes
 COPY Cargo.toml Cargo.lock ./
-COPY src ./src
+RUN mkdir src && echo 'fn main() {}' > src/main.rs \
+    && cargo build --release \
+    && rm -rf src
 
-RUN cargo build --release
+# Build real source — only reruns if src/ changes
+COPY src ./src
+RUN touch src/main.rs && cargo build --release
 
 FROM debian:bookworm-slim AS runtime
 
@@ -21,6 +26,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 COPY --from=builder /app/target/release/signalling-server /usr/local/bin/signalling-server
 
-EXPOSE 3001/tcp
+EXPOSE 3002/tcp
 
 CMD ["/usr/local/bin/signalling-server"]
