@@ -69,7 +69,10 @@
     height: 100%;
     display: block;
     background: #000;
-    object-fit: cover;
+    object-fit: contain;
+  }
+  .videoBox.local video {
+    transform: scaleX(-1);
   }
   .videoLabel {
     position: absolute;
@@ -265,7 +268,7 @@ function selectTile(id) {
 
 function createTile(id, { isLocal, label }) {
   const box = document.createElement("div");
-  box.className = "videoBox";
+  box.className = isLocal ? "videoBox local" : "videoBox";
   box.dataset.id = id;
   box.addEventListener("click", () => selectTile(id));
 
