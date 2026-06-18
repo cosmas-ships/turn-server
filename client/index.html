@@ -2,8 +2,18 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>WebRTC Connection Plumbing</title>
+<title>Video Call</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Urbanist:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <style>
+  :root {
+    --color-bg: #1c1d21;
+    --color-surface: #25262b;
+    --color-accent: #4852e5;
+    --color-danger: #ee574e;
+    --color-white: #ffffff;
+  }
   * {
     box-sizing: border-box;
   }
@@ -11,35 +21,75 @@
     height: 100%;
   }
   body {
-    background: #000;
-    color: #fff;
-    font-family: monospace;
+    background: var(--color-bg);
+    color: var(--color-white);
+    font-family: "Urbanist", sans-serif;
     margin: 0;
     padding: 0;
     display: flex;
     flex-direction: column;
   }
-  h2 {
-    margin: 0.5rem 1rem;
-  }
-  input, button {
-    font-family: monospace;
-    background: #111;
-    color: #fff;
-    border: 1px solid #555;
-    padding: 0.3rem 0.5rem;
-  }
-  button {
-    cursor: pointer;
-  }
   .hidden {
     display: none !important;
   }
-  #joinScreen {
+
+  /* --- join / ended screens --- */
+  #joinScreen, #endedScreen {
+    flex: 1;
     display: flex;
     justify-content: center;
     align-items: center;
-    height: 50vh;
+  }
+  .authCard {
+    background: var(--color-surface);
+    border-radius: 20px;
+    padding: 2.5rem 2rem;
+    width: min(360px, 90vw);
+    text-align: center;
+    box-shadow: 0 20px 50px rgba(0, 0, 0, 0.4);
+  }
+  .authCard h1 {
+    margin: 0 0 0.5rem;
+    font-size: 1.6rem;
+    font-weight: 700;
+  }
+  .authCard p {
+    margin: 0 0 1.5rem;
+    color: rgba(255, 255, 255, 0.6);
+    font-size: 0.95rem;
+  }
+  #joinForm {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+  }
+  input#roomId {
+    font-family: inherit;
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    color: var(--color-white);
+    border-radius: 12px;
+    padding: 0.7rem 1rem;
+    font-size: 1rem;
+  }
+  input#roomId:focus {
+    outline: none;
+    border-color: var(--color-accent);
+  }
+  .primaryBtn {
+    font-family: inherit;
+    background: var(--color-accent);
+    color: var(--color-white);
+    border: none;
+    border-radius: 12px;
+    padding: 0.7rem 1rem;
+    font-size: 1rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: opacity 0.15s ease;
+  }
+  .primaryBtn:hover {
+    opacity: 0.9;
   }
 
   /* --- call layout --- */
@@ -48,19 +98,22 @@
     flex-direction: column;
     flex: 1;
     min-height: 0;
+    padding: 1.5rem;
   }
   #stage {
     position: relative;
     flex: 1;
     min-height: 0;
     background: #000;
+    border-radius: 24px;
     overflow: hidden;
+    box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
   }
 
   .videoBox {
     position: relative;
-    background: #111;
-    border-radius: 8px;
+    background: var(--color-surface);
+    border-radius: 16px;
     overflow: hidden;
     cursor: pointer;
   }
@@ -74,15 +127,19 @@
   .videoBox.local video {
     transform: scaleX(-1);
   }
+  .pill {
+    background: rgba(255, 255, 255, 0.92);
+    color: var(--color-bg);
+    font-weight: 600;
+    font-size: 0.8rem;
+    padding: 0.3rem 0.8rem;
+    border-radius: 999px;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25);
+  }
   .videoLabel {
     position: absolute;
-    left: 0.4rem;
-    bottom: 0.3rem;
-    padding: 0.1rem 0.5rem;
-    color: #fff;
-    font-size: 0.8rem;
-    background: rgba(0, 0, 0, 0.55);
-    border-radius: 4px;
+    left: 0.6rem;
+    top: 0.6rem;
   }
   .placeholder {
     position: absolute;
@@ -90,8 +147,8 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    color: #888;
-    background: rgba(0, 0, 0, 0.7);
+    color: rgba(255, 255, 255, 0.5);
+    background: rgba(0, 0, 0, 0.4);
     text-align: center;
     padding: 0 1rem;
     font-size: 0.85rem;
@@ -108,7 +165,7 @@
     align-content: center;
   }
   #gridContainer .videoBox:hover {
-    outline: 2px solid #4af;
+    outline: 2px solid var(--color-accent);
   }
 
   /* spotlight mode: one full-size tile, others as a thumbnail strip */
@@ -125,7 +182,7 @@
   #thumbnailStrip {
     position: absolute;
     right: 0.75rem;
-    bottom: 0.75rem;
+    bottom: 5.5rem;
     display: flex;
     gap: 0.5rem;
     flex-wrap: wrap;
@@ -136,50 +193,97 @@
   #thumbnailStrip .videoBox {
     width: 160px;
     height: 90px;
-    border: 2px solid rgba(255, 255, 255, 0.3);
+    border: 2px solid rgba(255, 255, 255, 0.2);
   }
   #thumbnailStrip .videoBox:hover {
-    border-color: #4af;
+    border-color: var(--color-accent);
   }
 
-  #controls {
+  #peerLeftToast {
+    position: absolute;
+    top: 0.75rem;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 10;
+  }
+  #callTimer {
+    position: absolute;
+    top: 0.75rem;
+    right: 0.75rem;
     display: flex;
-    gap: 0.5rem;
+    align-items: center;
+    gap: 0.4rem;
+    z-index: 10;
+  }
+  #callTimer::before {
+    content: "";
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--color-danger);
+    display: inline-block;
+  }
+
+  /* --- floating controls: each button stands on its own, no shared bar --- */
+  #controls {
+    position: absolute;
+    left: 50%;
+    bottom: 1.25rem;
+    transform: translateX(-50%);
+    display: flex;
+    gap: 1rem;
+    align-items: center;
+    z-index: 10;
+  }
+  .iconBtn {
+    width: 48px;
+    height: 48px;
+    border-radius: 50%;
+    border: none;
+    background: var(--color-white);
+    color: var(--color-bg);
+    display: flex;
+    align-items: center;
     justify-content: center;
-    padding: 0.75rem;
+    cursor: pointer;
+    box-shadow: 0 8px 20px rgba(0, 0, 0, 0.35);
+    transition: transform 0.15s ease, background 0.15s ease;
   }
-  #status {
-    color: #0f0;
-    margin: 0.3rem 1rem;
-    white-space: pre-wrap;
+  .iconBtn:hover {
+    transform: translateY(-3px);
   }
-  #iceState {
-    color: #ff0;
-    margin: 0.3rem 1rem;
+  .iconBtn.off {
+    background: var(--color-danger);
+    color: var(--color-white);
   }
-  #log {
-    background: #222;
-    color: #fff;
-    height: 200px;
-    overflow-y: scroll;
-    padding: 0.5rem;
-    margin: 0.5rem 1rem;
-    white-space: pre-wrap;
+  .hangupBtn {
+    width: 56px;
+    height: 56px;
+    background: var(--color-danger);
+    color: var(--color-white);
   }
-  #toggleLogBtn {
-    margin: 0 1rem;
+  .hangupBtn svg {
+    transform: rotate(135deg);
+  }
+  #expandBtn {
+    position: absolute;
+    right: 1.25rem;
+    bottom: 1.25rem;
+    z-index: 10;
   }
 </style>
 </head>
 <body>
 
-<h2>WebRTC Connection Plumbing</h2>
-
 <div id="joinScreen">
-  <form id="joinForm">
-    <input type="text" id="roomId" value="testroom">
-    <button type="submit">Join</button>
-  </form>
+  <div class="authCard">
+    <h1>Video Call</h1>
+    <p>Enter a room to get started</p>
+    <form id="joinForm">
+      <input type="text" id="roomId" value="testroom" placeholder="Room ID">
+      <button type="submit" class="primaryBtn">Join</button>
+    </form>
+  </div>
 </div>
 
 <div id="callScreen" class="hidden">
@@ -187,20 +291,34 @@
     <div id="gridContainer" class="hidden"></div>
     <div id="mainStage" class="hidden"></div>
     <div id="thumbnailStrip" class="hidden"></div>
-  </div>
+    <div id="peerLeftToast" class="pill hidden"></div>
+    <div id="callTimer" class="pill">00:00</div>
 
-  <div id="controls">
-    <button id="muteBtn">Mute</button>
-    <button id="cameraBtn">Camera off</button>
-    <button id="leaveBtn">Leave</button>
+    <div id="controls">
+      <button id="muteBtn" class="iconBtn" title="Mute">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="20" height="20"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path><path d="M19 10v2a7 7 0 0 1-14 0v-2"></path><line x1="12" y1="19" x2="12" y2="23"></line><line x1="8" y1="23" x2="16" y2="23"></line></svg>
+      </button>
+      <button id="leaveBtn" class="iconBtn hangupBtn" title="Leave">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="22" height="22"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.127.96.361 1.903.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0 1 22 16.92z"></path></svg>
+      </button>
+      <button id="cameraBtn" class="iconBtn" title="Camera off">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="20" height="20"><path d="M23 7l-7 5 7 5V7z"></path><rect x="1" y="5" width="15" height="14" rx="2" ry="2"></rect></svg>
+      </button>
+    </div>
+
+    <button id="expandBtn" class="iconBtn" title="Fullscreen">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="18" height="18"><path d="M8 3H5a2 2 0 0 0-2 2v3"></path><path d="M21 8V5a2 2 0 0 0-2-2h-3"></path><path d="M3 16v3a2 2 0 0 0 2 2h3"></path><path d="M16 21h3a2 2 0 0 0 2-2v-3"></path></svg>
+    </button>
   </div>
 </div>
 
-<div id="status">Status: not joined</div>
-<div id="iceState">ICE state: -</div>
-
-<button id="toggleLogBtn">Show debug log</button>
-<pre id="log" class="hidden"></pre>
+<div id="endedScreen" class="hidden">
+  <div class="authCard">
+    <h1 id="endedMessage">Call ended</h1>
+    <p>You can head back and join a room whenever you're ready.</p>
+    <button id="backToJoinBtn" class="primaryBtn">Back to join screen</button>
+  </div>
+</div>
 
 <script>
 function deriveStunUrl(turnUris) {
@@ -224,30 +342,71 @@ const peers = new Map();
 // One entry per visible tile ("local" or peerId): { box, video, placeholderEl, labelEl }
 const tiles = new Map();
 
-const statusDiv = document.getElementById("status");
-const iceStateDiv = document.getElementById("iceState");
-const logPre = document.getElementById("log");
 const joinScreen = document.getElementById("joinScreen");
 const callScreen = document.getElementById("callScreen");
+const endedScreen = document.getElementById("endedScreen");
+const endedMessage = document.getElementById("endedMessage");
+const backToJoinBtn = document.getElementById("backToJoinBtn");
+const stage = document.getElementById("stage");
 const gridContainer = document.getElementById("gridContainer");
 const mainStage = document.getElementById("mainStage");
 const thumbnailStrip = document.getElementById("thumbnailStrip");
+const peerLeftToast = document.getElementById("peerLeftToast");
+const callTimerEl = document.getElementById("callTimer");
 const muteBtn = document.getElementById("muteBtn");
 const cameraBtn = document.getElementById("cameraBtn");
 const leaveBtn = document.getElementById("leaveBtn");
-const toggleLogBtn = document.getElementById("toggleLogBtn");
+const expandBtn = document.getElementById("expandBtn");
+
+let peerLeftToastTimer = null;
+
+function showPeerLeftToast(label) {
+  clearTimeout(peerLeftToastTimer);
+  peerLeftToast.textContent = label + " left the call";
+  peerLeftToast.classList.remove("hidden");
+  peerLeftToastTimer = setTimeout(() => {
+    peerLeftToast.classList.add("hidden");
+  }, 4000);
+}
+
+let callStartTime = null;
+let callTimerInterval = null;
+
+function pad(n) {
+  return String(n).padStart(2, "0");
+}
+
+function updateCallTimer() {
+  const elapsed = Math.floor((Date.now() - callStartTime) / 1000);
+  const h = Math.floor(elapsed / 3600);
+  const m = Math.floor((elapsed % 3600) / 60);
+  const s = elapsed % 60;
+  callTimerEl.textContent = h > 0 ? `${pad(h)}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
+}
+
+function startCallTimer() {
+  callStartTime = Date.now();
+  updateCallTimer();
+  callTimerInterval = setInterval(updateCallTimer, 1000);
+}
+
+function stopCallTimer() {
+  clearInterval(callTimerInterval);
+  callTimerInterval = null;
+  callStartTime = null;
+  callTimerEl.textContent = "00:00";
+}
 
 function log(line) {
-  logPre.textContent += line + "\n";
-  logPre.scrollTop = logPre.scrollHeight;
+  console.log(line);
 }
 
 function setStatus(text) {
-  statusDiv.textContent = "Status: " + text;
+  console.log("Status:", text);
 }
 
 function setIceState(text) {
-  iceStateDiv.textContent = "ICE state: " + text;
+  console.log("ICE state:", text);
 }
 
 async function fetchTurnCredentials() {
@@ -282,7 +441,7 @@ function createTile(id, { isLocal, label }) {
   placeholder.textContent = "Waiting for video...";
 
   const labelEl = document.createElement("div");
-  labelEl.className = "videoLabel";
+  labelEl.className = "videoLabel pill";
   labelEl.textContent = label;
 
   box.appendChild(video);
@@ -297,6 +456,7 @@ function createTile(id, { isLocal, label }) {
 function removeTile(id) {
   const tile = tiles.get(id);
   if (!tile) return;
+  tile.video.srcObject = null;
   tile.box.remove();
   tiles.delete(id);
 }
@@ -465,17 +625,22 @@ async function handleIceCandidate(from, candidate, sdpMid, sdpMLineIndex) {
   }
 }
 
-function resetCallUi() {
+function resetCallUi(message) {
   removeTile("local");
-  muteBtn.textContent = "Mute";
-  cameraBtn.textContent = "Camera off";
+  muteBtn.classList.remove("off");
+  cameraBtn.classList.remove("off");
+  muteBtn.title = "Mute";
+  cameraBtn.title = "Camera off";
+  peerLeftToast.classList.add("hidden");
+  stopCallTimer();
   callScreen.classList.add("hidden");
-  joinScreen.classList.remove("hidden");
+  endedMessage.textContent = message;
+  endedScreen.classList.remove("hidden");
   setIceState("-");
   selectedId = null;
 }
 
-function leaveCall() {
+function leaveCall(message) {
   if (localStream) {
     localStream.getTracks().forEach((t) => t.stop());
     localStream = null;
@@ -489,16 +654,22 @@ function leaveCall() {
   }
   ws = null;
   myPeerId = null;
-  resetCallUi();
+  resetCallUi(message || "Call ended");
   setStatus("Left call, not joined");
 }
+
+backToJoinBtn.addEventListener("click", () => {
+  endedScreen.classList.add("hidden");
+  joinScreen.classList.remove("hidden");
+});
 
 muteBtn.addEventListener("click", () => {
   if (!localStream) return;
   const track = localStream.getAudioTracks()[0];
   if (!track) return;
   track.enabled = !track.enabled;
-  muteBtn.textContent = track.enabled ? "Mute" : "Unmute";
+  muteBtn.classList.toggle("off", !track.enabled);
+  muteBtn.title = track.enabled ? "Mute" : "Unmute";
 });
 
 cameraBtn.addEventListener("click", () => {
@@ -506,17 +677,20 @@ cameraBtn.addEventListener("click", () => {
   const track = localStream.getVideoTracks()[0];
   if (!track) return;
   track.enabled = !track.enabled;
-  cameraBtn.textContent = track.enabled ? "Camera off" : "Camera on";
+  cameraBtn.classList.toggle("off", !track.enabled);
+  cameraBtn.title = track.enabled ? "Camera off" : "Camera on";
 });
 
 leaveBtn.addEventListener("click", () => {
   leaveCall();
 });
 
-toggleLogBtn.addEventListener("click", () => {
-  const showing = !logPre.classList.contains("hidden");
-  logPre.classList.toggle("hidden");
-  toggleLogBtn.textContent = showing ? "Show debug log" : "Hide debug log";
+expandBtn.addEventListener("click", () => {
+  if (!document.fullscreenElement) {
+    stage.requestFullscreen().catch((err) => log("Fullscreen request failed: " + err));
+  } else {
+    document.exitFullscreen();
+  }
 });
 
 document.getElementById("joinForm").addEventListener("submit", async (e) => {
@@ -561,6 +735,7 @@ document.getElementById("joinForm").addEventListener("submit", async (e) => {
         myPeerId = msg.peer_id;
         localTile.labelEl.textContent = "You (" + msg.peer_id + ")";
         setStatus("Joined room as " + msg.peer_id + ". Peers in room: " + msg.peers.length);
+        startCallTimer();
         msg.peers.forEach((peerId) => sendOfferTo(peerId));
         break;
 
@@ -570,6 +745,7 @@ document.getElementById("joinForm").addEventListener("submit", async (e) => {
 
       case "peer_left":
         setStatus("Peer " + msg.peer_id + " left");
+        showPeerLeftToast(msg.peer_id);
         closePeer(msg.peer_id);
         break;
 
