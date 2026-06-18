@@ -4,11 +4,23 @@
 <meta charset="utf-8">
 <title>WebRTC Connection Plumbing</title>
 <style>
+  * {
+    box-sizing: border-box;
+  }
+  html, body {
+    height: 100%;
+  }
   body {
     background: #000;
     color: #fff;
     font-family: monospace;
-    padding: 1rem;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  h2 {
+    margin: 0.5rem 1rem;
   }
   input, button {
     font-family: monospace;
@@ -21,7 +33,7 @@
     cursor: pointer;
   }
   .hidden {
-    display: none;
+    display: none !important;
   }
   #joinScreen {
     display: flex;
@@ -29,38 +41,49 @@
     align-items: center;
     height: 50vh;
   }
-  #videoGrid {
+
+  /* --- call layout --- */
+  #callScreen {
     display: flex;
-    gap: 1rem;
-    flex-wrap: wrap;
-    justify-content: center;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
   }
+  #stage {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+    background: #000;
+    overflow: hidden;
+  }
+
   .videoBox {
     position: relative;
-    width: 400px;
-    border: 2px solid #555;
     background: #111;
+    border-radius: 8px;
+    overflow: hidden;
+    cursor: pointer;
   }
   .videoBox video {
     width: 100%;
-    height: 225px;
+    height: 100%;
     display: block;
     background: #000;
     object-fit: cover;
   }
   .videoLabel {
-    text-align: center;
-    padding: 0.3rem;
-    color: #aaa;
-    font-size: 0.85rem;
-    border-top: 1px solid #555;
+    position: absolute;
+    left: 0.4rem;
+    bottom: 0.3rem;
+    padding: 0.1rem 0.5rem;
+    color: #fff;
+    font-size: 0.8rem;
+    background: rgba(0, 0, 0, 0.55);
+    border-radius: 4px;
   }
   .placeholder {
     position: absolute;
-    top: 0;
-    left: 0;
-    width: 100%;
-    height: 225px;
+    inset: 0;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -68,30 +91,80 @@
     background: rgba(0, 0, 0, 0.7);
     text-align: center;
     padding: 0 1rem;
+    font-size: 0.85rem;
   }
+
+  /* grid mode: everyone the same size */
+  #gridContainer {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+    grid-auto-rows: minmax(160px, 1fr);
+    gap: 0.5rem;
+    padding: 0.5rem;
+    height: 100%;
+    align-content: center;
+  }
+  #gridContainer .videoBox:hover {
+    outline: 2px solid #4af;
+  }
+
+  /* spotlight mode: one full-size tile, others as a thumbnail strip */
+  #mainStage {
+    position: absolute;
+    inset: 0;
+  }
+  #mainStage .videoBox {
+    width: 100%;
+    height: 100%;
+    border-radius: 0;
+    cursor: default;
+  }
+  #thumbnailStrip {
+    position: absolute;
+    right: 0.75rem;
+    bottom: 0.75rem;
+    display: flex;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    max-width: calc(100% - 1.5rem);
+    z-index: 5;
+  }
+  #thumbnailStrip .videoBox {
+    width: 160px;
+    height: 90px;
+    border: 2px solid rgba(255, 255, 255, 0.3);
+  }
+  #thumbnailStrip .videoBox:hover {
+    border-color: #4af;
+  }
+
   #controls {
     display: flex;
     gap: 0.5rem;
     justify-content: center;
-    margin-top: 1rem;
+    padding: 0.75rem;
   }
   #status {
     color: #0f0;
-    margin: 0.5rem 0;
+    margin: 0.3rem 1rem;
     white-space: pre-wrap;
   }
   #iceState {
     color: #ff0;
-    margin: 0.5rem 0;
+    margin: 0.3rem 1rem;
   }
   #log {
     background: #222;
     color: #fff;
-    height: 300px;
+    height: 200px;
     overflow-y: scroll;
     padding: 0.5rem;
-    margin-top: 0.5rem;
+    margin: 0.5rem 1rem;
     white-space: pre-wrap;
+  }
+  #toggleLogBtn {
+    margin: 0 1rem;
   }
 </style>
 </head>
@@ -107,16 +180,10 @@
 </div>
 
 <div id="callScreen" class="hidden">
-  <div id="videoGrid">
-    <div class="videoBox">
-      <video id="localVideo" autoplay playsinline muted></video>
-      <div class="videoLabel">You (<span id="localPeerLabel">-</span>)</div>
-    </div>
-    <div class="videoBox">
-      <video id="remoteVideo" autoplay playsinline></video>
-      <div id="remotePlaceholder" class="placeholder">Waiting for remote video...</div>
-      <div class="videoLabel">Remote (<span id="remotePeerLabel">-</span>)</div>
-    </div>
+  <div id="stage">
+    <div id="gridContainer" class="hidden"></div>
+    <div id="mainStage" class="hidden"></div>
+    <div id="thumbnailStrip" class="hidden"></div>
   </div>
 
   <div id="controls">
@@ -141,23 +208,27 @@ function deriveStunUrl(turnUris) {
 
 let turnCredentials = null;
 let ws = null;
-let pc = null;
 let myPeerId = null;
-let remotePeerId = null;
-let pendingCandidates = [];
 let localStream = null;
-let remoteStream = null;
+
+// Which tile id ("local" or a peerId) the user manually pinned to full screen.
+// null means "auto" - the layout is derived from how many participants there are.
+let selectedId = null;
+
+// One entry per remote peer: { pc, stream, pendingCandidates }
+const peers = new Map();
+
+// One entry per visible tile ("local" or peerId): { box, video, placeholderEl, labelEl }
+const tiles = new Map();
 
 const statusDiv = document.getElementById("status");
 const iceStateDiv = document.getElementById("iceState");
 const logPre = document.getElementById("log");
 const joinScreen = document.getElementById("joinScreen");
 const callScreen = document.getElementById("callScreen");
-const localVideoEl = document.getElementById("localVideo");
-const remoteVideoEl = document.getElementById("remoteVideo");
-const remotePlaceholder = document.getElementById("remotePlaceholder");
-const localPeerLabel = document.getElementById("localPeerLabel");
-const remotePeerLabel = document.getElementById("remotePeerLabel");
+const gridContainer = document.getElementById("gridContainer");
+const mainStage = document.getElementById("mainStage");
+const thumbnailStrip = document.getElementById("thumbnailStrip");
 const muteBtn = document.getElementById("muteBtn");
 const cameraBtn = document.getElementById("cameraBtn");
 const leaveBtn = document.getElementById("leaveBtn");
@@ -186,8 +257,96 @@ fetchTurnCredentials().catch((err) => {
   log("Failed to fetch TURN credentials: " + err);
 });
 
-function createPeerConnection() {
-  pc = new RTCPeerConnection({
+function selectTile(id) {
+  // Clicking the tile that's already full screen un-pins it (back to auto layout).
+  selectedId = (selectedId === id) ? null : id;
+  relayout();
+}
+
+function createTile(id, { isLocal, label }) {
+  const box = document.createElement("div");
+  box.className = "videoBox";
+  box.dataset.id = id;
+  box.addEventListener("click", () => selectTile(id));
+
+  const video = document.createElement("video");
+  video.autoplay = true;
+  video.playsInline = true;
+  if (isLocal) video.muted = true;
+
+  const placeholder = document.createElement("div");
+  placeholder.className = "placeholder";
+  placeholder.textContent = "Waiting for video...";
+
+  const labelEl = document.createElement("div");
+  labelEl.className = "videoLabel";
+  labelEl.textContent = label;
+
+  box.appendChild(video);
+  box.appendChild(placeholder);
+  box.appendChild(labelEl);
+
+  const tile = { box, video, placeholderEl: placeholder, labelEl };
+  tiles.set(id, tile);
+  return tile;
+}
+
+function removeTile(id) {
+  const tile = tiles.get(id);
+  if (!tile) return;
+  tile.box.remove();
+  tiles.delete(id);
+}
+
+// Decide which tile (if any) should be shown full screen.
+// - Manual pin wins if it's still a participant.
+// - Just you: you're full screen.
+// - You + one other: the other person is full screen.
+// - Three or more participants: nobody is pinned, so it's grid mode.
+function computeFullscreenTarget() {
+  const ids = ["local", ...peers.keys()];
+  if (selectedId && ids.includes(selectedId)) return selectedId;
+  if (ids.length === 1) return "local";
+  if (ids.length === 2) return ids.find((id) => id !== "local");
+  return null;
+}
+
+function relayout() {
+  const ids = ["local", ...peers.keys()];
+  const target = computeFullscreenTarget();
+
+  if (target === null) {
+    gridContainer.classList.remove("hidden");
+    mainStage.classList.add("hidden");
+    thumbnailStrip.classList.add("hidden");
+    ids.forEach((id) => {
+      const tile = tiles.get(id);
+      if (!tile) return;
+      gridContainer.appendChild(tile.box);
+    });
+  } else {
+    gridContainer.classList.add("hidden");
+    mainStage.classList.remove("hidden");
+    thumbnailStrip.classList.remove("hidden");
+    ids.forEach((id) => {
+      const tile = tiles.get(id);
+      if (!tile) return;
+      if (id === target) {
+        mainStage.appendChild(tile.box);
+      } else {
+        thumbnailStrip.appendChild(tile.box);
+      }
+    });
+  }
+}
+
+function getOrCreatePeer(peerId) {
+  let peer = peers.get(peerId);
+  if (peer) return peer;
+
+  createTile(peerId, { isLocal: false, label: peerId });
+
+  const pc = new RTCPeerConnection({
     iceServers: [
       { urls: deriveStunUrl(turnCredentials.uris) },
       {
@@ -204,7 +363,7 @@ function createPeerConnection() {
   // Data channel kept for debugging/connectivity probing alongside audio/video.
   pc.createDataChannel("probe");
   pc.ondatachannel = (e) => {
-    log("Received data channel: " + e.channel.label);
+    log("Received data channel from " + peerId + ": " + e.channel.label);
   };
 
   if (localStream) {
@@ -213,22 +372,27 @@ function createPeerConnection() {
     });
   }
 
+  peer = { pc, stream: null, pendingCandidates: [] };
+  peers.set(peerId, peer);
+  relayout();
+
   pc.ontrack = (e) => {
-    if (!remoteStream) {
-      remoteStream = new MediaStream();
-      remoteVideoEl.srcObject = remoteStream;
+    const tile = tiles.get(peerId);
+    if (!peer.stream) {
+      peer.stream = new MediaStream();
+      tile.video.srcObject = peer.stream;
     }
-    remoteStream.addTrack(e.track);
-    remotePlaceholder.classList.add("hidden");
-    log("Received remote track: " + e.track.kind);
+    peer.stream.addTrack(e.track);
+    tile.placeholderEl.classList.add("hidden");
+    log("Received remote track from " + peerId + ": " + e.track.kind);
   };
 
   pc.onicecandidate = (e) => {
-    if (e.candidate !== null && remotePeerId) {
-      log("Local ICE candidate: " + e.candidate.candidate);
+    if (e.candidate !== null) {
+      log("Local ICE candidate for " + peerId + ": " + e.candidate.candidate);
       ws.send(JSON.stringify({
         type: "ice_candidate",
-        to: remotePeerId,
+        to: peerId,
         candidate: e.candidate.candidate,
         sdp_mid: e.candidate.sdpMid,
         sdp_mline_index: e.candidate.sdpMLineIndex
@@ -237,64 +401,75 @@ function createPeerConnection() {
   };
 
   pc.oniceconnectionstatechange = () => {
-    setIceState(pc.iceConnectionState);
-    log("ICE connection state: " + pc.iceConnectionState);
+    setIceState(peerId + ": " + pc.iceConnectionState);
+    log("ICE connection state for " + peerId + ": " + pc.iceConnectionState);
   };
+
+  return peer;
 }
 
-async function flushPendingCandidates() {
-  while (pendingCandidates.length > 0) {
-    const c = pendingCandidates.shift();
-    await pc.addIceCandidate(c);
+function closePeer(peerId) {
+  const peer = peers.get(peerId);
+  if (!peer) return;
+  peer.pc.close();
+  peers.delete(peerId);
+  removeTile(peerId);
+  if (selectedId === peerId) selectedId = null;
+  relayout();
+}
+
+async function flushPendingCandidates(peer) {
+  while (peer.pendingCandidates.length > 0) {
+    const c = peer.pendingCandidates.shift();
+    await peer.pc.addIceCandidate(c);
   }
 }
 
 async function sendOfferTo(peerId) {
-  remotePeerId = peerId;
-  remotePeerLabel.textContent = peerId;
-  const offer = await pc.createOffer();
-  await pc.setLocalDescription(offer);
+  const peer = getOrCreatePeer(peerId);
+  const offer = await peer.pc.createOffer();
+  await peer.pc.setLocalDescription(offer);
   ws.send(JSON.stringify({ type: "offer", to: peerId, sdp: offer.sdp }));
 }
 
 async function handleOffer(from, sdp) {
-  remotePeerId = from;
-  remotePeerLabel.textContent = from;
-  await pc.setRemoteDescription({ type: "offer", sdp });
-  await flushPendingCandidates();
-  const answer = await pc.createAnswer();
-  await pc.setLocalDescription(answer);
+  const peer = getOrCreatePeer(from);
+  await peer.pc.setRemoteDescription({ type: "offer", sdp });
+  await flushPendingCandidates(peer);
+  const answer = await peer.pc.createAnswer();
+  await peer.pc.setLocalDescription(answer);
   ws.send(JSON.stringify({ type: "answer", to: from, sdp: answer.sdp }));
 }
 
-async function handleAnswer(sdp) {
-  await pc.setRemoteDescription({ type: "answer", sdp });
-  await flushPendingCandidates();
+async function handleAnswer(from, sdp) {
+  const peer = peers.get(from);
+  if (!peer) return;
+  await peer.pc.setRemoteDescription({ type: "answer", sdp });
+  await flushPendingCandidates(peer);
 }
 
-async function handleIceCandidate(candidate, sdpMid, sdpMLineIndex) {
+async function handleIceCandidate(from, candidate, sdpMid, sdpMLineIndex) {
+  const peer = getOrCreatePeer(from);
   const c = new RTCIceCandidate({
     candidate: candidate,
     sdpMid: sdpMid,
     sdpMLineIndex: sdpMLineIndex
   });
-  if (pc.remoteDescription) {
-    await pc.addIceCandidate(c);
+  if (peer.pc.remoteDescription) {
+    await peer.pc.addIceCandidate(c);
   } else {
-    pendingCandidates.push(c);
+    peer.pendingCandidates.push(c);
   }
 }
 
 function resetCallUi() {
-  localVideoEl.srcObject = null;
-  remoteVideoEl.srcObject = null;
-  remotePlaceholder.classList.remove("hidden");
-  localPeerLabel.textContent = "-";
-  remotePeerLabel.textContent = "-";
+  removeTile("local");
   muteBtn.textContent = "Mute";
   cameraBtn.textContent = "Camera off";
   callScreen.classList.add("hidden");
   joinScreen.classList.remove("hidden");
+  setIceState("-");
+  selectedId = null;
 }
 
 function leaveCall() {
@@ -302,9 +477,8 @@ function leaveCall() {
     localStream.getTracks().forEach((t) => t.stop());
     localStream = null;
   }
-  if (pc) {
-    pc.close();
-    pc = null;
+  for (const peerId of Array.from(peers.keys())) {
+    closePeer(peerId);
   }
   if (ws && ws.readyState === WebSocket.OPEN) {
     ws.send(JSON.stringify({ type: "leave" }));
@@ -312,9 +486,6 @@ function leaveCall() {
   }
   ws = null;
   myPeerId = null;
-  remotePeerId = null;
-  remoteStream = null;
-  pendingCandidates = [];
   resetCallUi();
   setStatus("Left call, not joined");
 }
@@ -355,9 +526,12 @@ document.getElementById("joinForm").addEventListener("submit", async (e) => {
 
   const roomId = document.getElementById("roomId").value;
 
+  const localTile = createTile("local", { isLocal: true, label: "You" });
+
   try {
     localStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
-    localVideoEl.srcObject = localStream;
+    localTile.video.srcObject = localStream;
+    localTile.placeholderEl.classList.add("hidden");
     log("Got local media stream, tracks: " + localStream.getTracks().map((t) => t.kind).join(", "));
   } catch (err) {
     log("getUserMedia failed, falling back to DataChannel only: " + err);
@@ -366,6 +540,7 @@ document.getElementById("joinForm").addEventListener("submit", async (e) => {
 
   joinScreen.classList.add("hidden");
   callScreen.classList.remove("hidden");
+  relayout();
 
   ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws");
 
@@ -381,12 +556,9 @@ document.getElementById("joinForm").addEventListener("submit", async (e) => {
     switch (msg.type) {
       case "joined":
         myPeerId = msg.peer_id;
-        localPeerLabel.textContent = msg.peer_id;
+        localTile.labelEl.textContent = "You (" + msg.peer_id + ")";
         setStatus("Joined room as " + msg.peer_id + ". Peers in room: " + msg.peers.length);
-        createPeerConnection();
-        if (msg.peers.length > 0) {
-          sendOfferTo(msg.peers[0]);
-        }
+        msg.peers.forEach((peerId) => sendOfferTo(peerId));
         break;
 
       case "peer_joined":
@@ -395,11 +567,7 @@ document.getElementById("joinForm").addEventListener("submit", async (e) => {
 
       case "peer_left":
         setStatus("Peer " + msg.peer_id + " left");
-        if (msg.peer_id === remotePeerId) {
-          remoteVideoEl.srcObject = null;
-          remoteStream = null;
-          remotePlaceholder.classList.remove("hidden");
-        }
+        closePeer(msg.peer_id);
         break;
 
       case "offer":
@@ -407,11 +575,11 @@ document.getElementById("joinForm").addEventListener("submit", async (e) => {
         break;
 
       case "answer":
-        handleAnswer(msg.sdp);
+        handleAnswer(msg.from, msg.sdp);
         break;
 
       case "ice_candidate":
-        handleIceCandidate(msg.candidate, msg.sdp_mid, msg.sdp_mline_index);
+        handleIceCandidate(msg.from, msg.candidate, msg.sdp_mid, msg.sdp_mline_index);
         break;
 
       case "error":
